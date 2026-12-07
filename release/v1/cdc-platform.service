@@ -1,0 +1,19 @@
+[Unit]
+Description=CDC Platform API and YARN submission gateway
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=cdc
+# 工作目录用于日志/本地状态；配置文件不在这里，见 ExecStart 的 --spring.config.additional-location
+WorkingDirectory=/var/lib/cdc-platform
+StateDirectory=cdc-platform
+# 全部配置来自 YAML：/etc/cdc-platform/application.yml（root:root 0600）。不需要 EnvironmentFile。
+# 只有 yarn-application 模式提交作业时，Flink CLI 才要求 HADOOP_CLASSPATH；那是运行时接线，不是配置项。
+ExecStart=/bin/bash -ec 'command -v hadoop >/dev/null && export HADOOP_CLASSPATH="$(hadoop classpath)"; exec /opt/jdk-11/bin/java -jar /opt/cdc/releases/v1/cdc-platform-backend-0.1.0.jar --spring.config.additional-location=file:/etc/cdc-platform/application.yml'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

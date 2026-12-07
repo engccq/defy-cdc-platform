@@ -1,0 +1,80 @@
+server:
+  port: 8080
+  error:
+    # 让 400/409 等业务异常把原因带回响应体（否则前端只能看到 "Bad Request"）
+    include-message: always
+spring:
+  application:
+    name: cdc-platform
+  # 只用 mongodb-driver-sync 直连（MongoDataSourceAdapter 按数据源动态建客户端），
+  # 不需要 Spring Boot 的 Mongo 自动配置，否则它会用默认 localhost:27017 建 MongoClient。
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/cdc_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: never
+flink:
+  deployment-mode: ${FLINK_DEPLOYMENT_MODE:session}
+  yarn-flink-home: ${FLINK_YARN_FLINK_HOME:/opt/flink}
+  yarn-conf-dir: ${FLINK_YARN_CONF_DIR:/opt/flink/conf}
+  yarn-java-home: ${FLINK_YARN_JAVA_HOME:}
+  yarn-queue: ${FLINK_YARN_QUEUE:cdc}
+  # Empty values inherit the Flink cluster defaults; tasks may override these.
+  state-backend: ${FLINK_STATE_BACKEND:}
+  checkpoint-incremental: ${FLINK_CHECKPOINT_INCREMENTAL:}
+  yarn-jobmanager-memory: ${FLINK_YARN_JOBMANAGER_MEMORY:1024m}
+  yarn-taskmanager-memory: ${FLINK_YARN_TASKMANAGER_MEMORY:2048m}
+  yarn-slots: ${FLINK_YARN_SLOTS:1}
+  rest-url: ${FLINK_REST_URL:http://127.0.0.1:8081}
+  # YARN Application 模式下读取内部 Flink Job 的 JobManager REST 基地址；
+  # 留空时使用 yarn application -status 报告中的 Tracking-URL，可用 {applicationId} 占位。
+  yarn-rest-url: ${FLINK_YARN_REST_URL:}
+  # 只允许访问这些主机报告的 Tracking-URL（逗号分隔，.suffix 表示域名后缀）；留空=信任集群报告。
+  yarn-rest-allowed-hosts: ${FLINK_YARN_REST_ALLOWED_HOSTS:}
+  job-jar: ${FLINK_JOB_JAR:flink-job/target/cdc-platform-flink-job-0.1.0.jar}
+  # YARN 状态存储；两项密钥同时留空时沿用集群配置。
+  state-storage:
+    endpoint: ''
+    path-style-access: true
+    access-key: ''
+    secret-key: ''
+  checkpoint-dir: ${FLINK_CHECKPOINT_DIR:file:///tmp/cdc-platform/checkpoints}
+  savepoint-dir: ${FLINK_SAVEPOINT_DIR:file:///tmp/cdc-platform/savepoints}
+  checkpoint-timeout: ${FLINK_CHECKPOINT_TIMEOUT:10 min}
+  checkpoint-min-pause: ${FLINK_CHECKPOINT_MIN_PAUSE:10 s}
+  checkpoint-max-concurrent: ${FLINK_CHECKPOINT_MAX_CONCURRENT:1}
+  checkpoint-tolerable-failures: ${FLINK_CHECKPOINT_TOLERABLE_FAILURES:3}
+  restart-attempts: ${FLINK_RESTART_ATTEMPTS:10}
+  restart-delay: ${FLINK_RESTART_DELAY:30 s}
+  status-sync-interval-ms: ${FLINK_STATUS_SYNC_INTERVAL_MS:10000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+  health:
+    db:
+      enabled: true
+
+cdc:
+  submission:
+    async: ${CDC_SUBMISSION_ASYNC:true}
+    pool-size: ${CDC_SUBMISSION_POOL_SIZE:4}
+  alerting:
+    enabled: ${CDC_ALERTING_ENABLED:true}
+    webhook-url: ${CDC_ALERT_WEBHOOK_URL:}
+    unknown-threshold-minutes: ${CDC_UNKNOWN_THRESHOLD_MINUTES:30}
+    checkpoint-failure-threshold: ${CDC_CHECKPOINT_FAILURE_THRESHOLD:3}
