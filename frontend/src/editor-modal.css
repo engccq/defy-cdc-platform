@@ -1,0 +1,30 @@
+.editor-modal-window > div:first-child,
+.editor-modal-window .ant-modal-content { height: 100%; }
+.editor-modal-window .ant-modal-content { display: flex; flex-direction: column; }
+.editor-modal-window .ant-modal-header,
+.editor-modal-window .ant-modal-footer { flex: none; }
+/* Override task-editor's legacy body height cap only within this window. */
+.editor-modal-window .ant-modal-content > .ant-modal-body {
+  flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; overscroll-behavior: contain;
+}
+.editor-modal-bar { display: flex; align-items: flex-start; gap: 6px; padding-inline-end: 32px; }
+.editor-modal-grip { flex: 1; min-width: 0; min-height: 28px; overflow-wrap: anywhere; }
+.editor-modal-grip[data-movable="true"] { cursor: move; touch-action: none; user-select: none; }
+.editor-modal-toggle {
+  flex: none; width: 28px; height: 28px; padding: 0; font-size: 18px; line-height: 1;
+  border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer;
+}
+.editor-modal-toggle:hover { background: rgba(0, 0, 0, .06); }
+.editor-modal-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.editor-modal-resize {
+  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
+  cursor: nwse-resize; touch-action: none; user-select: none;
+}
+.editor-modal-resize::after {
+  content: ''; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px;
+  border-right: 2px solid #8090a0; border-bottom: 2px solid #8090a0;
+}
+@media (max-width: 575px) {
+  .editor-modal-window .ant-modal-content { padding: 12px; }
+  .editor-modal-window .ant-modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+}

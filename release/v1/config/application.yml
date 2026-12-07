@@ -1,0 +1,72 @@
+# cdc-platform 后端配置（生产）。用 --spring.config.additional-location 指定本文件即可，
+# 不需要任何 SPRING_*/FLINK_*/KODO_* 环境变量。
+# 文件名建议固定为 /etc/cdc-platform/application.yml，root:root，权限 0600（含数据库口令）。
+#
+# 覆盖优先级：本文件 > 服务包内 application.yml。这里只需要写"生产值"。
+
+server:
+  port: 8080
+  error:
+    # 业务异常（400/409）的原因写回响应体，不用重新打包也能让报错可读；
+    # 若不想暴露异常细节，改成 never 即可（前端只会收到 Spring 默认的 Bad Request）
+    include-message: always
+
+spring:
+  # 平台只用 mongodb-driver-sync 直连（MongoDataSourceAdapter），
+  # 关掉 Spring Boot 的 Mongo 自动配置，避免它默认去连 localhost:27017。
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration
+  datasource:
+    url: jdbc:mysql://db.internal:3306/cdc_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: cdc_app
+    password: "替换为实际密码"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 10000
+  sql:
+    init:
+      mode: never          # 管理库结构由 sql/schema.sql、V2、V3 手工维护，禁止启动时自动建表
+
+flink:
+  # session：连常驻 Flink 集群（需同时配置 rest-url）；yarn-application：每任务提交独立 YARN 应用
+  deployment-mode: session
+  # 仅 session 模式使用（提交 JAR、轮询 job 状态、/api/flink/overview 诊断）。
+  # yarn-application 模式不读这个值：作业由 flink run-application -t yarn-application 提交，
+  # 状态用 yarn application -status 轮询；每个应用的 JobManager REST 是
+  # http://<rm>:8088/proxy/<application_id>/，随应用生命周期变化，无法预先固定。
+  # 因此 yarn-application 模式下留占位即可（不要指向旧的 Flink 1.13 集群）。
+  rest-url: http://127.0.0.1:8081
+
+  # 提交给 Flink 的作业 JAR，必须是绝对路径，且升级时指向新的发布目录
+  job-jar: /opt/cdc/releases/v1/cdc-platform-flink-job-0.1.0.jar
+
+  # yarn-application 模式生效
+  yarn-flink-home: /opt/flink-1.20.5
+  yarn-conf-dir: /opt/flink-1.20.5/conf
+  yarn-queue: cdc
+  yarn-jobmanager-memory: 1024m
+  yarn-taskmanager-memory: 2048m
+  yarn-slots: 1
+
+  # 单机可用 file:///；生产建议对象存储（与 Iceberg 分开前缀）
+  # YARN 状态存储（与 Iceberg 连接独立）；生产密钥只填写在服务器配置文件。
+  state-storage:
+    endpoint: ''
+    path-style-access: true
+    access-key: ''
+    secret-key: ''
+  checkpoint-dir: file:///var/lib/cdc-platform/checkpoints
+  savepoint-dir: file:///var/lib/cdc-platform/savepoints
+  checkpoint-timeout: 10 min
+  checkpoint-min-pause: 10 s
+  checkpoint-max-concurrent: 1
+  checkpoint-tolerable-failures: 3
+  restart-attempts: 10
+  restart-delay: 30 s
+  status-sync-interval-ms: 10000
+
+# Iceberg / Kodo 连接不进这里：连接信息由管理台「Iceberg 连接」写入 iceberg_config 表，
+# 任务提交时由后端按 iceberg_config_id 取值。
