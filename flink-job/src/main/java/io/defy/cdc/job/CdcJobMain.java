@@ -24,6 +24,7 @@ public final class CdcJobMain {
         configureCheckpointing(stream, options);
         TableEnvironment table = StreamTableEnvironment.create(stream, EnvironmentSettings.newInstance().inStreamingMode().build());
         Configuration configuration = table.getConfig().getConfiguration();
+        setIfPresent(table, "pipeline.name", options.value("job-name", ""));
         configuration.setString("restart-strategy.type", "fixed-delay");
         configuration.setInteger("restart-strategy.fixed-delay.attempts", Integer.parseInt(options.value("restart-attempts", "10")));
         configuration.setString("restart-strategy.fixed-delay.delay", options.value("restart-delay", "30 s"));

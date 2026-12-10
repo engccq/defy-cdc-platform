@@ -25,6 +25,12 @@ class AutomaticStartTest {
     final Map<String,Object> form = map("name", "job", "sourceId", 1, "sqlScript", "PRINT 'x'");
     final List<RestorePlan> runs = new ArrayList<>();
 
+    private static String repeat(String value, int count) {
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < count; i++) result.append(value);
+        return result.toString();
+    }
+
     @BeforeEach void setup() {
         db = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1"));
         db.execute("create table data_source(id bigint)");
@@ -38,6 +44,15 @@ class AutomaticStartTest {
             runs.add(call.getArgument(4)); return map("jobid", call.getArgument(3));
         });
     }
+    @Test void flinkJobNameIncludesOnlySourceDatabaseAndTable() {
+        db.update("update sync_task set source_database='sales',source_table='orders',target_database='ods',target_table='orders_copy' where id=1");
+        tasks.start(1);
+        org.mockito.ArgumentCaptor<String[]> args = org.mockito.ArgumentCaptor.forClass(String[].class);
+        verify(flink).run(anyString(), anyString(), args.capture(), anyString(), any());
+        List<String> submitted = Arrays.asList(args.getValue());
+        assertEquals("cdc-sales-orders-job-1", submitted.get(submitted.indexOf("--job-name") + 1));
+    }
+
     @Test void checkpointIntervalDefaultsToOffAndCanBeEnabledOrCleared() {
         String query = "select checkpoint_interval_ms from sync_task where id=1";
         assertEquals(0, db.queryForObject(query, Integer.class));
@@ -71,6 +86,30 @@ class AutomaticStartTest {
         db.update("insert into sync_task(name) values('after')");
         assertEquals(30000, db.queryForObject("select checkpoint_interval_ms from sync_task where name='before'", Integer.class));
         assertEquals(0, db.queryForObject("select checkpoint_interval_ms from sync_task where name='after'", Integer.class));
+    }
+
+    @Test void yarnApplicationNameIncludesSourceDatabaseAndTable() {
+        env.setProperty("flink.deployment-mode", "yarn-application");
+        db.update("update sync_task set source_database='sales',source_table='orders' where id=1");
+        when(yarn.submit(any(), anyString(), anyList(), anyString(), any(), anyString()))
+                .thenReturn(new YarnApplicationClient.Submission("application_1_1", ""));
+        tasks.start(1);
+        org.mockito.ArgumentCaptor<String> name = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(yarn).submit(any(), anyString(), anyList(), name.capture(), any(), anyString());
+        assertTrue(name.getValue().matches("cdc-task-sales-orders-job-1-[0-9a-f]{8}"), name.getValue());
+    }
+
+    @Test void yarnApplicationNameFitsDatabaseColumnForMaximumSourceNames() {
+        env.setProperty("flink.deployment-mode", "yarn-application");
+        db.update("update sync_task set source_database=?,source_table=? where id=1", repeat("d", 128), repeat("t", 128));
+        when(yarn.submit(any(), anyString(), anyList(), anyString(), any(), anyString()))
+                .thenReturn(new YarnApplicationClient.Submission("application_1_1", ""));
+        tasks.start(1);
+        org.mockito.ArgumentCaptor<String> name = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(yarn).submit(any(), anyString(), anyList(), name.capture(), any(), anyString());
+        assertTrue(name.getValue().length() <= 191, name.getValue());
+        assertTrue(name.getValue().startsWith("cdc-task-" + repeat("d", 100)), name.getValue());
+        assertTrue(name.getValue().matches("cdc-task-[dt-]+-1-[0-9a-f]{8}-[0-9a-f]+"), name.getValue());
     }
 
     @Test void taskMemoryIsSavedPassedToYarnAndCanBeCleared() {

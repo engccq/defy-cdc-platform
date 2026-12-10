@@ -15,7 +15,7 @@
 ```text
 /opt/jdk-11                         JDK 11
 /opt/flink-1.20.5                   Flink 1.20.5
-/opt/cdc-platform/releases/v1/      本次发布包
+/opt/cdc-platform/releases/v2/      本次发布包
 /opt/cdc-platform/frontend/         前端静态文件
 /etc/hadoop/conf/                   Hadoop/YARN 配置
 ```
@@ -39,29 +39,37 @@ cd ..
 准备目录并复制文件：
 
 ```bash
-mkdir -p release/v1/sql
-cp backend/target/cdc-platform-backend-0.1.0.jar release/v1/
-cp flink-job/target/cdc-platform-flink-job-0.1.0.jar release/v1/
-cp backend/src/main/resources/schema.sql release/v1/sql/
-cp backend/src/main/resources/db/migration/V2__multi_iceberg_connections.sql release/v1/sql/
-cp backend/src/main/resources/db/migration/V3__yarn_application_mode.sql release/v1/sql/
-cp backend/src/main/resources/db/migration/V[4567]__*.sql release/v1/sql/
-tar -czf release/v1/frontend.tar.gz -C frontend/dist .
-tar -czf cdc-platform-v1.tar.gz -C release v1
+# 使用全新暂存目录和 v2 目录，避免把旧 JAR/前端包混入发布物。
+STAGE=$(mktemp -d)
+mkdir -p "$STAGE/v2/sql" "$STAGE/v2/config"
+cp backend/target/cdc-platform-backend-0.1.0.jar "$STAGE/v2/"
+cp flink-job/target/cdc-platform-flink-job-0.1.0.jar "$STAGE/v2/"
+cp backend/src/main/resources/schema.sql "$STAGE/v2/sql/"
+cp backend/src/main/resources/db/migration/V[2-9]__*.sql "$STAGE/v2/sql/"
+cp backend/src/main/resources/db/migration/V1[0-2]__*.sql "$STAGE/v2/sql/"
+sed 's@/opt/cdc/releases/v1/@/opt/cdc-platform/releases/v2/@g' release/v1/config/application.yml > "$STAGE/v2/config/application.yml"
+sed 's@/opt/cdc/releases/v1/@/opt/cdc-platform/releases/v2/@g' release/v1/cdc-platform.service > "$STAGE/v2/cdc-platform.service"
+sed 's@/opt/cdc/releases/v1/@/opt/cdc-platform/releases/v2/@g' release/v1/README-START.md | sed 's/REL=v1/REL=v2/' > "$STAGE/v2/README-START.md"
+cp release/v1/{submission-reconciliation.md,install-flink-libs.sh,start-backend.sh,stop-backend.sh,serve-dist.mjs,nginx-cdc-platform.conf} "$STAGE/v2/"
+tar -czf "$STAGE/v2/frontend.tar.gz" -C frontend/dist .
+cp docs/production-deployment.md "$STAGE/v2/production-deployment.md"
+# 归档名和目录独立于旧发布包，校验内容后再上传。
+tar -czf release/cdc-platform-v2.tar.gz -C "$STAGE" v2
+rm -rf "$STAGE"
+tar -tzf release/cdc-platform-v2.tar.gz
 ```
 
 上传到生产网关机：
 
 ```bash
-scp cdc-platform-v1.tar.gz cdc@gateway:/tmp/
+scp release/cdc-platform-v2.tar.gz cdc@gateway:/tmp/
 ```
 
 在网关机解压：
 
 ```bash
 sudo mkdir -p /opt/cdc-platform/releases
-sudo tar -xzf /tmp/cdc-platform-v1.tar.gz -C /opt/cdc-platform/releases
-sudo mv /opt/cdc-platform/releases/v1 /opt/cdc-platform/releases/v1
+sudo tar -xzf /tmp/cdc-platform-v2.tar.gz -C /opt/cdc-platform/releases
 ```
 
 ---
@@ -76,7 +84,7 @@ sudo mv /opt/cdc-platform/releases/v1 /opt/cdc-platform/releases/v1
 
 ```bash
 mysql -h <MYSQL_HOST> -u <DBA_USER> -p \
-  < /opt/cdc-platform/releases/v1/sql/schema.sql
+  < /opt/cdc-platform/releases/v2/sql/schema.sql
 ```
 
 ### 2.2 已有管理库升级
@@ -92,16 +100,18 @@ mysqldump -h <MYSQL_HOST> -u <DBA_USER> -p \
 
 ```bash
 mysql -h <MYSQL_HOST> -u <DBA_USER> -p cdc_platform \
-  < /opt/cdc-platform/releases/v1/sql/V2__multi_iceberg_connections.sql
+  < /opt/cdc-platform/releases/v2/sql/V2__multi_iceberg_connections.sql
 
 mysql -h <MYSQL_HOST> -u <DBA_USER> -p cdc_platform \
-  < /opt/cdc-platform/releases/v1/sql/V3__yarn_application_mode.sql
+  < /opt/cdc-platform/releases/v2/sql/V3__yarn_application_mode.sql
 
 mysql -h <MYSQL_HOST> -u <DBA_USER> -p cdc_platform \
-  < /opt/cdc-platform/releases/v1/sql/V4__submission_watchdog.sql
+  < /opt/cdc-platform/releases/v2/sql/V4__submission_watchdog.sql
 
 # V5 持久化提交凭证；V6 持久化 PostgreSQL 源 schema。必须在启动新后端前完成。
-for migration in /opt/cdc-platform/releases/v1/sql/V[567]__*.sql; do
+for migration in /opt/cdc-platform/releases/v2/sql/V[56789]__*.sql \
+                 /opt/cdc-platform/releases/v2/sql/V1[012]__*.sql; do
+  [ -f "$migration" ] || { echo "Missing migration: $migration" >&2; exit 1; }
   mysql -h <MYSQL_HOST> -u <DBA_USER> -p cdc_platform < "$migration" || exit 1
 done
 ```
@@ -201,7 +211,7 @@ sudo tar -xzf /tmp/flink-1.20.5-bin-scala_2.12.tgz -C /opt
 ```bash
 export JAVA_HOME=/opt/jdk-11
 export FLINK_HOME=/opt/flink-1.20.5
-bash /opt/cdc-platform/releases/v1/install-flink-libs.sh
+bash /opt/cdc-platform/releases/v2/install-flink-libs.sh
 ```
 
 如果发布包没有该脚本，从项目的 `scripts/install-flink-libs.sh` 一并复制过去，或者由构建机下载同版本 JAR 后上传。
@@ -301,7 +311,7 @@ FLINK_YARN_JOBMANAGER_MEMORY=1024m
 FLINK_YARN_TASKMANAGER_MEMORY=2048m
 FLINK_YARN_SLOTS=1
 
-FLINK_JOB_JAR=/opt/cdc-platform/releases/v1/flink-job-0.1.0.jar
+FLINK_JOB_JAR=/opt/cdc-platform/releases/v2/cdc-platform-flink-job-0.1.0.jar
 FLINK_CHECKPOINT_DIR=s3a://<BUCKET>/flink/checkpoints
 FLINK_SAVEPOINT_DIR=s3a://<BUCKET>/flink/savepoints
 
@@ -334,7 +344,7 @@ After=network.target
 User=cdc
 WorkingDirectory=/opt/cdc-platform
 EnvironmentFile=/etc/cdc-platform/backend.env
-ExecStart=/opt/jdk-11/bin/java -jar /opt/cdc-platform/releases/v1/cdc-platform-backend-0.1.0.jar
+ExecStart=/opt/jdk-11/bin/java -jar /opt/cdc-platform/releases/v2/cdc-platform-backend-0.1.0.jar
 Restart=on-failure
 RestartSec=5
 
@@ -382,7 +392,7 @@ YARN Application 模式下，不需要配置或访问 Session 的 `/api/flink/ov
 
 ```bash
 sudo mkdir -p /opt/cdc-platform/frontend
-sudo tar -xzf /opt/cdc-platform/releases/v1/frontend.tar.gz \
+sudo tar -xzf /opt/cdc-platform/releases/v2/frontend.tar.gz \
   -C /opt/cdc-platform/frontend
 ```
 

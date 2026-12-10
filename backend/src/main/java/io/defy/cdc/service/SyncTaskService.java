@@ -1,6 +1,7 @@
 package io.defy.cdc.service;
 
 import io.defy.cdc.flink.FlinkRestClient;
+import io.defy.cdc.flink.JobNameBuilder;
 import io.defy.cdc.flink.YarnApplicationClient;
 import io.defy.cdc.restore.RestorePlan;
 import io.defy.cdc.restore.AutomaticRestore;
@@ -97,7 +98,9 @@ public class SyncTaskService {
         String attemptId = UUID.randomUUID().toString();
         String recoveryJob = jobReference(taskId, attemptId);
         String jobReference = "session".equals(mode) ? recoveryJob : "";
-        String applicationName = "yarn-application".equals(mode) ? applicationName(taskId, attemptId) : null;
+        String applicationName = "yarn-application".equals(mode)
+                ? JobNameBuilder.applicationName(str(task.get("source_database")), str(task.get("source_table")), str(task.get("name")), taskId, attemptId)
+                : null;
         boolean pendingColdStart = !plan.restores();
         Object baselineSource = pendingColdStart ? task.get("recovery_source") : plan.source().apiValue();
         Object baselinePath = pendingColdStart ? task.get("recovery_path") : plan.statePath();
@@ -118,6 +121,8 @@ public class SyncTaskService {
             if (!jar.exists()) throw new IllegalStateException("Flink Job Jar 不存在: " + jar.getAbsolutePath());
             List<String> args = new ArrayList<>();
             add(args, "sql-base64", Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_8)));
+            add(args, "job-name", JobNameBuilder.sessionName(
+                    str(task.get("source_database")), str(task.get("source_table")), str(task.get("name")), taskId));
             Object storedInterval = task.get("checkpoint_interval_ms");
             int interval = storedInterval == null ? 0 : Integer.parseInt(storedInterval.toString());
             add(args, "checkpoint-interval", interval);
@@ -494,11 +499,6 @@ public class SyncTaskService {
     /** Session-mode job id of one attempt: stable, unique per attempt and never reused. */
     private String jobReference(long taskId, String attemptId) {
         return UUID.nameUUIDFromBytes(("cdc-task-" + taskId + ":" + attemptId).getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
-    }
-
-    /** YARN application name of one attempt: the reconciliation handle if the submit output is lost. */
-    private String applicationName(long taskId, String attemptId) {
-        return "cdc-task-" + taskId + "-" + attemptId.substring(0, 8);
     }
 
     private String str(Object value) { return value == null ? "" : String.valueOf(value).trim(); }
